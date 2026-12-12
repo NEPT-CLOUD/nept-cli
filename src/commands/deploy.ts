@@ -1,0 +1,169 @@
+import type { Command } from "commander";
+import { CliError, type Client } from "../api.ts";
+import { createArchive } from "../pack.ts";
+import { color, formatBytes } from "../output.ts";
+import { defaultProjectName, readLink, readNeptJson, writeLink } from "../project.ts";
+import { prepareCheck, printIssues, printSettings, summarize } from "./check.ts";
+import {
+  context,
+  followLogs,
+  getProject,
+  projectDir,
+  type ApiDeployment,
+  type ApiProject,
+  type SettingsFlags,
+} from "./shared.ts";
+
+type UploadTarget = { url: string; method: string; headers?: Record<string, string>; direct: boolean; requiresAuth?: boolean };
+
+async function sendArchive(client: Client, target: UploadTarget, zip: Uint8Array) {
+  // Source code never travels over plain HTTP, except to this machine (local development).
+  const url = new URL(target.url);
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.hostname.endsWith(".localhost");
+  if (url.protocol !== "https:" && !local) {
+    throw new CliError(`Refusing to upload to ${url.origin}: the upload URL must use https://.`, "insecure_upload_url");
+  }
+  const headers: Record<string, string> = {};
+  for (const [key, value] of Object.entries(target.headers ?? {})) {
+    if (key.toLowerCase() !== "content-length") headers[key] = value; // fetch sets it from the body
+  }
+  if (target.requiresAuth) headers.authorization = `Bearer ${client.requireToken()}`;
+  let response: Response;
+  try {
+    response = await fetch(target.url, { method: target.method, headers, body: zip, signal: AbortSignal.timeout(15 * 60_000) });
+  } catch (error: any) {
+    throw new CliError(`Upload failed: ${error?.message || error}`, "upload_failed");
+  }
+  if (!response.ok) {
+    const text = (await response.text()).slice(0, 500);
+    throw new CliError(`Upload failed with HTTP ${response.status}.`, "upload_failed", { status: response.status, body: text });
+  }
+}
+
+type DeployFlags = SettingsFlags & {
+  project?: string;
+  force?: boolean;
+  wait: boolean;
+  timeout?: string;
+  message?: string;
+};
+
+/**
+ * `nept deploy`: check → zip → upload straight to storage → build → follow logs.
+ * With --json, prints one JSON object per line (NDJSON); the last line has
+ * "type": "result" (or "type": "error").
+ */
+export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd: Command) {
+  const ctx = await context(cmd);
+  const { out, client } = ctx;
+  client.requireToken();
+
+  // 1. Check the project before spending an upload and a cloud build on it.
+  const prepared = await prepareCheck(ctx, dirArg, flags);
+  const { report, dir, neptJson, link, flagSettings, env, name } = prepared;
+  const project: ApiProject | null = prepared.project;
+
+  if (prepared.linkStale && link) {
+    out.notice(color.yellow(`The linked project (${link.name}) no longer exists; deploying to "${name}" instead.`));
+  }
+  if (!name) throw new CliError("Could not derive a project name. Pass --name.", "invalid_argument", undefined, 2);
+
+  out.event({ type: "check", ok: report.ok, settings: report.settings, upload: report.upload, issues: report.issues });
+  if (!out.json) {
+    out.info(`${color.bold("Deploying")} ${dir} ${color.dim("→")} ${color.bold(name)}${project ? "" : color.dim(" (new project)")}\n`);
+    printSettings(report);
+  }
+  const { errors, text } = summarize(report.issues);
+  if (!out.json && report.issues.some((i) => i.severity !== "info")) {
+    process.stderr.write("\n");
+    printIssues(report.issues.filter((i) => i.severity !== "info"));
+  }
+  if (errors > 0 && !flags.force) {
+    throw new CliError(`The check found ${text}; nothing was uploaded. Fix them (see \`nept check\`), or pass --force.`, "check_failed", {
+      issues: report.issues,
+    });
+  }
+
+  // 2. Zip and upload. The archive goes straight to storage with a short-lived signed URL.
+  const archive = await createArchive(dir, prepared.selection.files);
+  out.info(`\n${color.dim("Uploading")} ${formatBytes(archive.size)} ${color.dim(`(sha256 ${archive.sha256.slice(0, 12)}…)`)}`);
+  const { upload, target } = await client.request<{ upload: { id: string }; target: UploadTarget }>("POST", "/uploads", {
+    size: archive.size,
+    sha256: archive.sha256,
+  });
+  await sendArchive(client, target, archive.zip);
+  await client.request("POST", `/uploads/${upload.id}/complete`, {});
+  out.event({ type: "upload", id: upload.id, bytes: archive.size, sha256: archive.sha256, direct: target.direct });
+
+  // 3. Start the deployment. Only explicit settings are sent; the engine keeps the
+  //    project's own settings for everything else. The runtime version found in
+  //    the project files is sent so the build does not have to guess.
+  const explicit = { ...neptJson, ...Object.fromEntries(Object.entries(flagSettings).filter(([, v]) => v !== undefined)) };
+  const body = {
+    uploadId: upload.id,
+    project: project?.id,
+    name: project ? undefined : name,
+    framework: explicit.framework ?? (project ? undefined : report.settings.framework ?? undefined),
+    buildCommand: explicit.buildCommand,
+    runCommand: explicit.runCommand,
+    outputDir: explicit.outputDir,
+    rootDir: explicit.rootDir,
+    port: explicit.port,
+    version: report.settings.version ?? undefined,
+    env: Object.keys(env).length ? env : undefined,
+    message: flags.message,
+  };
+  const created = await client.request<{
+    deployment: { id: string; projectId: string; status: string; url: string | null };
+    project: { id: string; name: string; framework: string };
+  }>("POST", "/deployments", body, { timeoutMs: 120_000 });
+  const deployment = created.deployment;
+  await writeLink(dir, { projectId: created.project.id, name: created.project.name });
+
+  out.event({ type: "deployment", ...deployment, project: created.project });
+  out.info(`${color.green("✔")} Deployment ${color.bold(deployment.id)} started${deployment.url ? ` for ${color.cyan(deployment.url)}` : ""}`);
+
+  if (!flags.wait) {
+    out.event({ type: "result", ok: true, done: false, deployment, project: created.project });
+    out.info(color.dim(`Follow it with: nept logs ${deployment.id} --follow`));
+    return;
+  }
+
+  // 4. Follow the build logs until it finishes.
+  out.info(color.dim("Building…\n"));
+  const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
+  const status = await followLogs(ctx, deployment.id, { timeoutMs });
+  const final = (await client.request<{ deployment: ApiDeployment }>("GET", `/deployments/${deployment.id}`)).deployment;
+  const ok = status === "succeeded";
+  out.event({ type: "result", ok, done: status !== null, deployment: final, project: created.project });
+
+  if (status === null) {
+    out.info(color.yellow(`\nStill building after the timeout. Follow it with: nept logs ${deployment.id} --follow`));
+    return;
+  }
+  if (!ok) {
+    throw new CliError(`Deployment ${deployment.id} ${status}. See the logs above (or \`nept logs ${deployment.id}\`).`, "deployment_failed", {
+      deploymentId: deployment.id,
+      status,
+    });
+  }
+  out.info(`\n${color.green("✔")} Ready: ${color.bold(color.cyan(final.url ?? deployment.url ?? ""))}`);
+}
+
+/** `nept link`: connects this folder to an existing project (writes .nept/project.json). */
+export async function link(dirArg: string | undefined, flags: { project?: string }, cmd: Command) {
+  const { out, client } = await context(cmd);
+  client.requireToken();
+  const dir = await projectDir(dirArg);
+  const neptJson = await readNeptJson(dir);
+  const current = await readLink(dir);
+  const ref = flags.project ?? neptJson.name ?? defaultProjectName(dir);
+  const project = await getProject(client, ref);
+  if (!project) {
+    throw new CliError(`Project "${ref}" not found. Pass --project <name>, or run \`nept deploy\` to create it.`, "not_found");
+  }
+  await writeLink(dir, { projectId: project.id, name: project.name });
+  out.result({ ok: true, project, previous: current }, () =>
+    out.info(`${color.green("✔")} Linked ${dir} to ${color.bold(project.name)}${project.url ? ` (${project.url})` : ""}`),
+  );
+}

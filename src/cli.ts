@@ -1,0 +1,108 @@
+import { Command, CommanderError } from "commander";
+import { CliError } from "./api.ts";
+import { defaultApiUrl, VERSION } from "./config.ts";
+import { color } from "./output.ts";
+import { login, logout, whoami } from "./commands/auth.ts";
+import { check } from "./commands/check.ts";
+import { deploy, link } from "./commands/deploy.ts";
+import { frameworks, inspect, list, logs, projects } from "./commands/inspect.ts";
+import { addSettingsOptions } from "./commands/shared.ts";
+
+export function buildProgram() {
+  const program = new Command()
+    .name("nept")
+    .description("Deploy web apps to Nept from your terminal.")
+    .version(VERSION, "-v, --version")
+    .option("--json", "machine-readable output on stdout (for scripts and AI agents)")
+    .option("--token <token>", "use this token instead of the saved login (or set NEPT_TOKEN)")
+    .option("--api-url <url>", `Nept API to talk to (or set NEPT_API_URL; default ${defaultApiUrl()}; NODE_ENV=development uses http://localhost:8000)`)
+    .showHelpAfterError()
+    .configureOutput({ outputError: (text, write) => write(color.red(text)) });
+
+  program
+    .command("login")
+    .description("log in through the browser (device code); --token saves a dashboard token instead")
+    .option("--no-browser", "print the link instead of opening the browser")
+    .action(login);
+
+  program.command("logout").description("revoke and forget the saved login").action(logout);
+  program.command("whoami").description("show the logged-in account").action(whoami);
+
+  addSettingsOptions(
+    program
+      .command("check")
+      .argument("[dir]", "project folder", ".")
+      .description("check that a project can be deployed, without uploading anything")
+      .option("--project <name>", "check against this project's settings")
+      .option("--strict", "fail on warnings too"),
+  ).action(check);
+
+  addSettingsOptions(
+    program
+      .command("deploy")
+      .argument("[dir]", "project folder", ".")
+      .description("check, upload and deploy a project folder")
+      .option("--project <name>", "deploy to this existing project")
+      .option("--force", "deploy even if the check finds errors")
+      .option("-m, --message <text>", "deployment message")
+      .option("--no-wait", "return once the build has started")
+      .option("--timeout <seconds>", "stop following the build after this long (default 1800)"),
+  ).action(deploy);
+
+  program
+    .command("link")
+    .argument("[dir]", "project folder", ".")
+    .description("link a folder to an existing project")
+    .option("--project <name>", "project name or id")
+    .action(link);
+
+  program.command("projects").description("list your projects").action(projects);
+  program
+    .command("ls")
+    .alias("deployments")
+    .argument("[project]", "project name or id (default: the linked project)")
+    .description("list a project's deployments")
+    .action(list);
+  program.command("inspect").argument("<deployment>", "deployment id").description("show a deployment").action(inspect);
+  program
+    .command("logs")
+    .argument("<deployment>", "deployment id")
+    .option("-f, --follow", "keep printing new lines until the build finishes")
+    .description("show a deployment's build logs")
+    .action(logs);
+  program
+    .command("frameworks")
+    .option("--all", "include frameworks that cannot be deployed yet")
+    .description("list the frameworks Nept can build")
+    .action(frameworks);
+
+  return program;
+}
+
+/** Runs the CLI. Errors become `Error: …` on stderr, or a JSON error line with --json. */
+export async function main(argv: string[]) {
+  const program = buildProgram();
+  program.exitOverride();
+  try {
+    await program.parseAsync(argv);
+  } catch (error) {
+    if (error instanceof CommanderError) {
+      // --help, --version and usage errors: commander already printed the message.
+      process.exitCode = error.exitCode === 0 ? 0 : 2;
+      return;
+    }
+    const json = argv.includes("--json");
+    const cliError =
+      error instanceof CliError ? error : new CliError((error as Error)?.message || String(error), "internal_error");
+    if (json) {
+      process.stdout.write(
+        JSON.stringify({ type: "error", error: { code: cliError.code, message: cliError.message, details: cliError.details } }) + "\n",
+      );
+    } else {
+      process.stderr.write(`${color.red("Error:")} ${cliError.message}\n`);
+      if (cliError.code === "unauthorized") process.stderr.write(color.dim("Run `nept login` (or set NEPT_TOKEN).\n"));
+      if (process.env.NEPT_DEBUG && error instanceof Error && error.stack) process.stderr.write(color.dim(error.stack) + "\n");
+    }
+    process.exitCode = cliError.exitCode;
+  }
+}

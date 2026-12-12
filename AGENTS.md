@@ -1,0 +1,125 @@
+# Using the nept CLI from an AI agent
+
+Always pass `--json`. Then stdout carries only JSON and everything for people goes to stderr.
+
+## The loop that saves cloud builds
+
+```bash
+nept check --json                 # 1. static check: fast, offline-friendly, uploads nothing
+# fix every issue with severity "error" (each has a "fix"), run the check again
+nept deploy --json                # 2. deploy; refuses to upload if the check has errors
+```
+
+Do not use `nept deploy --force` to get past errors: the cloud build would fail the same way.
+
+## `nept check --json`
+
+One JSON object:
+
+```jsonc
+{
+  "ok": false,                       // false if any issue has severity "error"
+  "directory": "/abs/path",
+  "settings": {
+    "framework": "Express.js", "frameworkSource": "detected",   // flag | nept.json | project | detected
+    "stackType": "backend",          // static | frontend | fullstack | backend
+    "buildCommand": ["npm i"], "runCommand": "node index.js",
+    "outputDir": ".", "rootDir": ".", "port": 3000,
+    "version": "22", "versionSource": ".nvmrc"
+  },
+  "upload": { "files": 12, "bytes": 40211, "envFilesSkipped": [".env"], "symlinksSkipped": [], "ignored": 3 },
+  "envVars": { "referenced": ["DATABASE_URL"], "provided": [], "notProvided": ["DATABASE_URL"] },
+  "issues": [
+    { "severity": "error", "code": "port_mismatch", "file": "server.js",
+      "message": "server.js listens on port 8080, but the deployment sends traffic to port 3000.",
+      "fix": "Deploy with --port 8080 (or set \"port\": 8080 in nept.json).",
+      "apply": { "port": 8080 } }
+  ],
+  "catalog": "api"                   // api | cache | unavailable
+}
+```
+
+When an issue has `apply`, those are the exact settings that fix it: `framework`, `buildCommand` (a list),
+`runCommand`, `port` and `env`. Pass them as flags (`--framework`, one `--build-command` per item, `--run-command`,
+`--port`, `--env KEY=value`) or write them to nept.json (all but `env`), then run the check again. Prefer `apply`
+to parsing the `fix` text: it needs no shell quoting. Apply the errors' settings first; a later round may
+suggest more (for example `lockfile_not_used` adjusts the build commands you just set).
+
+### Issue codes
+
+| Code | Severity | Meaning |
+| --- | --- | --- |
+| `framework_not_detected` | error | Pass `--framework` (see `nept frameworks --json`) or set it in nept.json |
+| `unsupported_framework` | error | Not a framework Nept builds |
+| `unsupported_version` | error/warning | Runtime version not offered; pick one from the list in `fix` |
+| `missing_package_json`, `invalid_package_json` | error | |
+| `missing_build_script`, `missing_start_script` | error | package.json lacks the script the build/run uses |
+| `missing_entrypoint` | error | The run command points at a file or module that is not uploaded (files the build creates, like `build/` or `dist/`, are not flagged) |
+| `server_not_started` | error | Python: the run command runs a file that creates the app but never starts a server, so it exits at once |
+| `missing_requirements`, `missing_dependency` | error | Python: requirements.txt missing, or lacks uvicorn/gunicorn |
+| `binds_localhost` | error | App listens on 127.0.0.1/localhost; must be 0.0.0.0 (Rocket: `apply` sets `ROCKET_ADDRESS`) |
+| `port_mismatch` | error | App listens on another port than the deployment's (Nept does not set PORT) |
+| `import_case_mismatch` | error | Import differs from the file name only in letter case (breaks on Linux) |
+| `next_static_export` | error | Next.js `output: "export"` cannot run as a server |
+| `astro_server_output` | error | Astro `output: "server"`: Nept serves Astro as static files (`apply` runs it as a Node server instead) |
+| `missing_index_html` | error | Static site without index.html |
+| `missing_go_mod` | error | |
+| `missing_maven_wrapper` | error | Spring Boot/Quarkus are built with `./mvnw`: commit mvnw and `.mvn/` |
+| `crlf_line_endings` | error | mvnw has Windows line endings and cannot run on Linux |
+| `root_dir_missing` | error | rootDir has no files |
+| `empty_upload` | error | Nothing would be uploaded |
+| `start_runs_dev_server` | warning | The "start" script runs a development server (vite, next dev, …) that usually only listens on localhost |
+| `lockfile_not_used` | warning | The build installs with npm, so bun.lock/yarn.lock/pnpm-lock.yaml is ignored; `apply` installs with the project's own tool |
+| `no_lockfile` | warning | Dependencies may differ from your machine |
+| `dockerfile_replaced` | warning | Nept builds with its own Dockerfile for the framework |
+| `env_file_not_uploaded` | warning | `.env` files are never uploaded; use `--env-file` |
+| `possible_secret_file` | warning | Something that looks like a credential would be uploaded |
+| `large_file`, `upload_too_large`, `symlinks_skipped` | warning | |
+| `env_not_provided` | info | The code reads env vars that are not being set |
+| `catalog_unavailable` | info | Offline: framework checks skipped |
+
+## `nept deploy --json`
+
+NDJSON: one object per line, in this order. The last line is `result` or `error`.
+
+```text
+{"type":"check", "ok":true, "settings":{...}, "upload":{...}, "issues":[...]}
+{"type":"upload", "id":"…", "bytes":1234, "sha256":"…", "direct":true}
+{"type":"deployment", "id":"…", "projectId":"…", "status":"…", "url":"https://…", "project":{...}}
+{"type":"log", "timestamp":"…", "level":"info", "message":"…"}      (many)
+{"type":"status", "status":"succeeded", "done":true}
+{"type":"result", "ok":true, "done":true, "deployment":{"id":"…","status":"succeeded","url":"…"}, "project":{...}}
+```
+
+## Errors and exit codes
+
+With `--json`, a failure prints `{"type":"error","error":{"code":"…","message":"…","details":{…}}}`.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Success (for `check`: no errors) |
+| 1 | Failure: check found errors, deployment failed, API error |
+| 2 | Bad usage or config (unknown flag, invalid nept.json, missing folder) |
+
+Common error codes: `unauthorized` (run `nept login` or set `NEPT_TOKEN`), `check_failed`,
+`deployment_failed`, `upload_failed`, `not_found`, `rate_limited`,
+`network_error`, `access_denied` / `expired_token` (login).
+
+## Logging in from an agent
+
+`nept login --json` prints `{"type":"device_code","user_code":"ABCD-EFGH","verification_uri_complete":"…"}`
+first. Show that link and code to the user, who approves it in the browser; the command then
+prints `{"type":"result","ok":true,"user":{…}}`. In CI, set `NEPT_TOKEN` instead.
+
+## Working on this CLI
+
+The CLI is written in TypeScript and runs on Bun, and it stays that way (decided 2026-12-12).
+The Go port on the `nept-cli-golang` branch is not maintained. Make changes here, not in Go, and do
+not propose moving to another language or runtime.
+
+```bash
+bun run nept -- <args>    # run from source (ignores the folder's .env and bunfig)
+bun test                  # tests
+bun run typecheck         # tsc --noEmit
+bun run compile           # single binary: dist/nept
+```

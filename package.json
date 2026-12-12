@@ -3,6 +3,17 @@
   "module": "index.ts",
   "type": "module",
   "private": true,
+  "version": "0.1.0",
+  "description": "Deploy web apps to Nept from your terminal",
+  "bin": {
+    "nept": "./index.ts"
+  },
+  "scripts": {
+    "nept": "bun --no-env-file --config=/dev/null ./index.ts",
+    "compile": "bun build ./index.ts --compile --minify --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile dist/nept",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit -p ."
+  },
   "devDependencies": {
     "@types/bun": "latest"
   },
@@ -10,6 +21,8 @@
     "typescript": "^5"
   },
   "dependencies": {
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "fflate": "^0.8.4",
+    "ignore": "^7.0.17"
   }
 }

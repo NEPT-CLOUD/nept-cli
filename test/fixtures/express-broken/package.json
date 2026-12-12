@@ -1,0 +1,6 @@
+{
+  "name": "express-broken",
+  "main": "server.js",
+  "scripts": { "dev": "node server.js" },
+  "dependencies": { "express": "^5.1.0" }
+}
