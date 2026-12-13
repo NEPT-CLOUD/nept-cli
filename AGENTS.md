@@ -124,3 +124,22 @@ bun run typecheck         # tsc --noEmit
 bun run compile           # single binary for this machine: dist/nept
 bun scripts/build.ts      # binaries for every platform: dist/release (CI and releases use this)
 ```
+
+## Release notifications (Discord)
+
+After a CLI release succeeds, send two short Discord notifications. A release is a pushed version tag
+(`v*`), which runs `.github/workflows/release.yml`. Pushing other branches or commits is not a release.
+
+- Wait until the Release workflow for that tag finishes with success (`gh run list --workflow release.yml`).
+  If it fails, send nothing and report the failure.
+- Read both endpoints from the local `discordWebhook.json` (gitignored): `usersWebhook` for users,
+  `staffWebhook` for the team.
+- **Users:** plain language. What changed in the CLI and what it means for them, plus how to update
+  (the new version number and the install or upgrade command). No internals.
+- **Staff:** the version tag, the commit range since the previous tag, the main changes, and how it was
+  verified (tests, typecheck, the Release workflow run).
+- Send with `curl` and JSON from a file (`--data-binary @file.json`), with `"allowed_mentions": {"parse": []}`
+  so nothing pings everyone. Don't disable TLS checks: if one tool can't verify certificates, use `curl`.
+- Never print, log, commit or paste the contents of `discordWebhook.json` (summaries, commits and PRs
+  included). Never put secrets, tokens, credentials, customer data or sensitive logs in either message.
+- If a notification fails, report it clearly. Don't claim it was sent.
