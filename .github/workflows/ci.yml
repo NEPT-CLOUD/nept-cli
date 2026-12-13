@@ -1,0 +1,143 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+    tags-ignore: ["v*"] # release.yml runs this workflow for tags
+  pull_request:
+  workflow_dispatch:
+  workflow_call: # from release.yml
+    inputs:
+      version:
+        description: Version to stamp into the binaries (the tag, e.g. v1.2.3)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+
+  # The test suite on real machines: each OS on x64 and on ARM.
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - ubuntu-latest     # Linux x64
+          - ubuntu-24.04-arm  # Linux ARM64
+          - macos-latest      # macOS Apple Silicon
+          - macos-15-intel    # macOS Intel
+          - windows-latest    # Windows x64
+          - windows-11-arm    # Windows ARM64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun test
+
+  # Every release target. Built on macOS so the macOS binaries get Bun's ad-hoc signature.
+  build:
+    needs: lint
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # for git describe
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - run: bun install --frozen-lockfile
+      - run: bun scripts/build.ts ${{ inputs.version }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nept-release
+          path: |
+            dist/release/*.tar.gz
+            dist/release/*.zip
+            dist/release/checksums.txt
+          retention-days: 7
+
+  # Each binary run on the machine it is built for.
+  smoke:
+    name: smoke (${{ matrix.os }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, native: "linux_x64 linux_x64-baseline", alpine: "linux_x64-musl linux_x64-musl-baseline" }
+          - { os: ubuntu-24.04-arm, native: "linux_arm64", alpine: "linux_arm64-musl" }
+          - { os: macos-latest, native: "darwin_arm64" }
+          - { os: macos-15-intel, native: "darwin_x64" }
+          - { os: windows-latest, native: "windows_x64 windows_x64-baseline" }
+          - { os: windows-11-arm, native: "windows_arm64" }
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v4 # for the test fixtures
+      - uses: actions/download-artifact@v4
+        with:
+          name: nept-release
+          path: dist/release
+      - name: Unpack this runner's archives
+        working-directory: dist/release
+        run: |
+          set -euo pipefail
+          sha256sum -c checksums.txt --ignore-missing 2>/dev/null || shasum -a 256 -c checksums.txt
+          for platform in ${{ matrix.native }} ${{ matrix.alpine }}; do
+            for archive in nept_*_"$platform".tar.gz nept_*_"$platform".zip; do
+              [ -f "$archive" ] || continue
+              case "$archive" in
+                *.zip) unzip -q "$archive" ;;
+                *) tar -xzf "$archive" ;;
+              esac
+            done
+          done
+      - name: Run the binaries
+        run: |
+          set -euo pipefail
+          for platform in ${{ matrix.native }}; do
+            dir=$(echo dist/release/nept_*_"$platform")
+            bin="$dir/nept"; [ -f "$bin.exe" ] && bin="$bin.exe"
+            got=$("$bin" --version)
+            echo "== $platform: $got"
+            if [ -n "$VERSION" ] && [ "$got" != "${VERSION#v}" ]; then echo "binary says $got, expected ${VERSION#v}"; exit 1; fi
+            for fixture in static-site express-ok; do
+              NEPT_CONFIG_DIR="$RUNNER_TEMP/nept" "$bin" check "test/fixtures/$fixture" --json > out.json
+              grep -q '"ok": true' out.json || { echo "check $fixture failed on $platform"; cat out.json; exit 1; }
+            done
+          done
+      - name: Run the musl binaries in Alpine
+        if: matrix.alpine
+        run: |
+          set -euo pipefail
+          for platform in ${{ matrix.alpine }}; do
+            dir=$(echo dist/release/nept_*_"$platform")
+            docker run --rm -v "$PWD:/w" -w /w alpine:3 sh -euc "
+              apk add --no-cache -q libgcc libstdc++
+              echo \"== $platform: \$($dir/nept --version)\"
+              $dir/nept check test/fixtures/static-site --json | grep -q '\"ok\": true'
+            "
+          done

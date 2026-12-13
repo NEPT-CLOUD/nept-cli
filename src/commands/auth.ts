@@ -1,7 +1,7 @@
 import type { Command } from "commander";
 import { hostname } from "node:os";
 import { CliError, createClient } from "../api.ts";
-import { loadLogin, removeLogin, saveLogin } from "../config.ts";
+import { loadLogin, localizeWebUrl, removeLogin, saveLogin } from "../config.ts";
 import { color } from "../output.ts";
 import { context } from "./shared.ts";
 
@@ -19,15 +19,29 @@ type DeviceResponse = {
 
 type TokenResponse = { access_token: string; token_type: string; token_id: string; expires_at: string | null; user: User };
 
+/** The commands that can open a URL here, best first. Empty over SSH or on a server: the link is printed instead. */
+function browserCommands(url: string): string[][] {
+  const env = process.env;
+  if (process.platform === "darwin") return [["open", url]];
+  // Not `cmd /c start`: cmd.exe treats the & in query strings as a command separator.
+  if (process.platform === "win32") return [["rundll32", "url.dll,FileProtocolHandler", url]];
+  const cmds: string[][] = [];
+  if (env.WSL_DISTRO_NAME || env.WSL_INTEROP) cmds.push(["wslview", url], ["rundll32.exe", "url.dll,FileProtocolHandler", url]);
+  if (env.DISPLAY || env.WAYLAND_DISPLAY) cmds.push(["xdg-open", url], ["sensible-browser", url], ["x-www-browser", url]);
+  return cmds;
+}
+
 function openBrowser(url: string) {
-  const cmd =
-    process.platform === "darwin" ? ["open", url] : process.platform === "win32" ? ["cmd", "/c", "start", "", url] : ["xdg-open", url];
-  try {
-    Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
-    return true;
-  } catch {
-    return false;
+  for (const cmd of browserCommands(url)) {
+    if (!Bun.which(cmd[0]!)) continue;
+    try {
+      Bun.spawn(cmd, { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).unref();
+      return true;
+    } catch {
+      // try the next one
+    }
   }
+  return false;
 }
 
 /**
@@ -50,6 +64,8 @@ export async function login(options: { browser: boolean }, cmd: Command) {
 
   const clientName = `Nept CLI on ${hostname()}`.slice(0, 100);
   const device = await client.request<DeviceResponse>("POST", "/auth/device", { client_name: clientName }, { auth: false });
+  device.verification_uri = localizeWebUrl(device.verification_uri);
+  device.verification_uri_complete = localizeWebUrl(device.verification_uri_complete);
 
   out.event({
     type: "device_code",

@@ -94,7 +94,7 @@ export async function selectFiles(root: string): Promise<FileSelection> {
         continue;
       }
       const info = await stat(join(root, rel));
-      selection.files.push({ path: rel, size: info.size, mode: info.mode & 0o777 });
+      selection.files.push({ path: rel, size: info.size, mode: await uploadMode(join(root, rel), info.mode) });
       selection.totalBytes += info.size;
       if (selection.files.length > MAX_FILES) {
         throw new CliError(
@@ -107,6 +107,17 @@ export async function selectFiles(root: string): Promise<FileSelection> {
 
   await walk("", []);
   return selection;
+}
+
+/**
+ * The permission a file gets on the (Linux) build server. Windows has no Unix
+ * permission bits (files report 0o666 or 0o444), so there files become 0o644,
+ * and scripts that start with "#!" (gradlew, *.sh) 0o755.
+ */
+async function uploadMode(path: string, mode: number) {
+  if (process.platform !== "win32") return mode & 0o777;
+  const head = await Bun.file(path).slice(0, 2).text();
+  return head === "#!" ? 0o755 : 0o644;
 }
 
 // A fixed timestamp makes the archive depend only on file names, contents and

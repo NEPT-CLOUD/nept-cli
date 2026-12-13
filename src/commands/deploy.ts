@@ -14,11 +14,17 @@ import {
   type SettingsFlags,
 } from "./shared.ts";
 
-type UploadTarget = { url: string; method: string; headers?: Record<string, string>; direct: boolean; requiresAuth?: boolean };
+export type UploadTarget = { url: string; method: string; headers?: Record<string, string>; direct: boolean; requiresAuth?: boolean };
 
-async function sendArchive(client: Client, target: UploadTarget, zip: Uint8Array) {
+export async function sendArchive(client: Client, target: UploadTarget, zip: Uint8Array) {
+  // An upload that streams through the engine goes to the engine this CLI is already talking to.
+  // The engine only knows its own public URL (ENGINE_URL, which defaults to production), so a local
+  // engine would otherwise send us to production, which 404s on an upload it has never seen. This
+  // also keeps the bearer token from being sent to any host other than the API.
+  const given = new URL(target.url);
+  const url = target.direct ? given : new URL(`${given.pathname}${given.search}`, `${client.apiUrl}/`);
+  target = { ...target, url: url.toString() };
   // Source code never travels over plain HTTP, except to this machine (local development).
-  const url = new URL(target.url);
   const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname) || url.hostname.endsWith(".localhost");
   if (url.protocol !== "https:" && !local) {
     throw new CliError(`Refusing to upload to ${url.origin}: the upload URL must use https://.`, "insecure_upload_url");
@@ -36,7 +42,14 @@ async function sendArchive(client: Client, target: UploadTarget, zip: Uint8Array
   }
   if (!response.ok) {
     const text = (await response.text()).slice(0, 500);
-    throw new CliError(`Upload failed with HTTP ${response.status}.`, "upload_failed", { status: response.status, body: text });
+    // Origin + path only: the query string of a signed URL is a credential.
+    const where = `${target.method} ${url.origin}${url.pathname}`;
+    const detail = text.trim() ? `\n${text.trim().slice(0, 300)}` : "";
+    throw new CliError(`Upload failed with HTTP ${response.status} (${where}).${detail}`, "upload_failed", {
+      status: response.status,
+      url: `${url.origin}${url.pathname}`,
+      body: text,
+    });
   }
 }
 

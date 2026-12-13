@@ -3,7 +3,9 @@ import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export const VERSION = "0.1.0";
+declare const NEPT_VERSION: string | undefined;
+/** Set at release time with `bun build --define NEPT_VERSION='"1.2.3"'` (see scripts/build.sh). */
+export const VERSION = typeof NEPT_VERSION === "string" ? NEPT_VERSION : "0.1.0";
 
 export const PRODUCTION_API_URL = "https://server.nept.cloud";
 /** The local engine (Tilt forwards it to localhost:8000). */
@@ -18,6 +20,23 @@ export function isDevMode() {
 /** Dev mode uses the local engine, otherwise production. NEPT_API_URL or --api-url override both. */
 export function defaultApiUrl() {
   return isDevMode() ? DEV_API_URL : PRODUCTION_API_URL;
+}
+
+/** The local dashboard, where you approve a login in dev mode. */
+export const DEV_WEB_URL = "http://localhost:3000";
+
+/** In dev mode, points a link the API returned (e.g. https://nept.cloud/device?...) at the local dashboard instead. */
+export function localizeWebUrl(url: string) {
+  if (!isDevMode()) return url;
+  try {
+    const parsed = new URL(url);
+    const dev = new URL(DEV_WEB_URL);
+    parsed.protocol = dev.protocol;
+    parsed.host = dev.host;
+    return parsed.toString();
+  } catch {
+    return url;
+  }
 }
 
 export function configDir() {

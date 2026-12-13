@@ -121,5 +121,6 @@ not propose moving to another language or runtime.
 bun run nept -- <args>    # run from source (ignores the folder's .env and bunfig)
 bun test                  # tests
 bun run typecheck         # tsc --noEmit
-bun run compile           # single binary: dist/nept
+bun run compile           # single binary for this machine: dist/nept
+bun scripts/build.ts      # binaries for every platform: dist/release (CI and releases use this)
 ```

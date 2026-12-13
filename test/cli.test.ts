@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { devNull, tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveApiUrl } from "../src/config.ts";
 import { cleanupTemps, FIXTURES, tempProject } from "./helpers.ts";
@@ -48,7 +48,7 @@ afterAll(async () => {
 });
 
 async function nept(args: string[], env: Record<string, string> = {}) {
-  const proc = Bun.spawn(["bun", "--no-env-file", "--config=/dev/null", INDEX, ...args], {
+  const proc = Bun.spawn(["bun", "--no-env-file", `--config=${devNull}`, INDEX, ...args], {
     env: { ...process.env, NEPT_API_URL: `http://localhost:${server.port}`, NEPT_CONFIG_DIR: configDir, NO_COLOR: "1", NEPT_TOKEN: "", NEPT_API_KEY: "", ...env },
     stdout: "pipe",
     stderr: "pipe",
@@ -96,7 +96,8 @@ describe("nept CLI", () => {
     expect(JSON.parse(login.stdout).user.email).toBe("dev@example.test");
 
     const file = join(configDir, "auth.json");
-    expect((await stat(file)).mode & 0o777).toBe(0o600);
+    // Windows has no Unix permission bits; the file is private through its folder's ACL.
+    if (process.platform !== "win32") expect((await stat(file)).mode & 0o777).toBe(0o600);
     expect((await nept(["whoami"])).stdout.trim()).toBe("dev@example.test");
 
     const logout = await nept(["logout", "--json"]);
@@ -108,19 +109,20 @@ describe("nept CLI", () => {
     expect(() => resolveApiUrl({ apiUrl: "http://example.com" })).toThrow(/https/);
     expect(resolveApiUrl({ apiUrl: "http://localhost:8000/" })).toBe("http://localhost:8000");
     // NODE_ENV=development: the local engine; otherwise production (unless NEPT_API_URL says otherwise)
-    const saved = { api: process.env.NEPT_API_URL, node: process.env.NODE_ENV };
+    const env = process.env as Record<string, string | undefined>; // bun-types marks NODE_ENV read-only
+    const saved = { api: process.env.NEPT_API_URL, node: env.NODE_ENV };
     delete process.env.NEPT_API_URL;
     try {
-      process.env.NODE_ENV = "development";
+      env.NODE_ENV = "development";
       expect(resolveApiUrl({})).toBe("http://localhost:8000");
-      process.env.NODE_ENV = "production";
+      env.NODE_ENV = "production";
       expect(resolveApiUrl({})).toBe("https://server.nept.cloud");
-      delete process.env.NODE_ENV;
+      delete env.NODE_ENV;
       expect(resolveApiUrl({})).toBe("https://server.nept.cloud");
     } finally {
       if (saved.api !== undefined) process.env.NEPT_API_URL = saved.api;
-      if (saved.node !== undefined) process.env.NODE_ENV = saved.node;
-      else delete process.env.NODE_ENV;
+      if (saved.node !== undefined) env.NODE_ENV = saved.node;
+      else delete env.NODE_ENV;
     }
     expect(resolveApiUrl({ apiUrl: "https://api.example.com" })).toBe("https://api.example.com");
   });

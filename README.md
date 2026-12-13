@@ -17,6 +17,17 @@ bun link            # puts `nept` on your PATH (runs ./index.ts with Bun)
 
 Or run it in place: `./index.ts <command>`.
 
+### Standalone binaries
+
+Each GitHub release has a single-file `nept` for macOS (Apple Silicon, Intel), Linux (x64, ARM64,
+glibc or musl/Alpine), Windows (x64, ARM64) and FreeBSD (x64). The Bun runtime is built in, so
+there is nothing else to install. Use the `-baseline` builds on x64 CPUs without AVX2, from before 2013.
+On Alpine, first run `apk add libgcc libstdc++`. Check downloads against `checksums.txt`.
+
+`bun scripts/build.ts [v1.2.3]` builds all of them into `dist/release`. Pushing a `v*` tag runs
+`.github/workflows/release.yml`, which tests on six OS/CPU runners, runs every binary, and
+publishes the release.
+
 Or build a standalone binary that does not need Bun (about 60 MB; build it on each OS you ship to,
 or add `--target`, e.g. `--target=bun-linux-x64`):
 
