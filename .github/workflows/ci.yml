@@ -110,7 +110,8 @@ jobs:
             for archive in nept_*_"$platform".tar.gz nept_*_"$platform".zip; do
               [ -f "$archive" ] || continue
               case "$archive" in
-                *.zip) unzip -q "$archive" ;;
+                # Git Bash on the Windows runners has no unzip; they have 7-Zip.
+                *.zip) if command -v unzip >/dev/null; then unzip -q "$archive"; else 7z x -y -bd "$archive" >/dev/null; fi ;;
                 *) tar -xzf "$archive" ;;
               esac
             done
