@@ -76,7 +76,9 @@ describe.skipIf(!process.env.NEPT_SELF_UPDATE_E2E)("self-update of a compiled ne
     const env: Record<string, string | undefined> = { ...process.env, NEPT_UPDATE_URL: `http://localhost:${server.port}/releases`, NEPT_CONFIG_DIR: join(dir, label, "config"), NO_COLOR: "1" };
     delete env.NEPT_NO_UPDATE;
     const run = async (...args: string[]) => {
-      const proc = Bun.spawn([bin, ...args], { env, stdout: "pipe", stderr: "pipe" });
+      const quiet = args[0] === "--no-auto-update";
+      if (quiet) args = args.slice(1);
+      const proc = Bun.spawn([bin, ...args], { env: quiet ? { ...env, NEPT_NO_UPDATE: "1" } : env, stdout: "pipe", stderr: "pipe" });
       const [stdout, stderr] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text()]);
       return { code: await proc.exited, stdout: stdout.trim(), stderr };
     };
@@ -85,14 +87,24 @@ describe.skipIf(!process.env.NEPT_SELF_UPDATE_E2E)("self-update of a compiled ne
 
   test("nept update installs the newest release", async () => {
     const { run } = await install("foreground");
-    expect((await run("--version")).stdout).toBe("0.0.1");
+    // No background update here, so this test is about `nept update` alone.
+    expect((await run("--no-auto-update", "--version")).stdout).toBe("0.0.1");
     const check = await run("update", "--check", "--json");
     expect(check.code).toBe(0);
     expect(JSON.parse(check.stdout)).toMatchObject({ current: "0.0.1", latest: "0.0.2", updated: false, updateAvailable: true });
 
     const update = await run("update", "--json");
-    expect(update.code).toBe(0);
     expect(JSON.parse(update.stdout)).toMatchObject({ current: "0.0.1", latest: "0.0.2", updated: true });
+    expect(update.code).toBe(0);
+    expect((await run("--version")).stdout).toBe("0.0.2");
+  }, 120_000);
+
+  test("nept update waits for a background update instead of racing it", async () => {
+    const { run } = await install("race");
+    await run("--version"); // starts a background update
+    const update = await run("update", "--json");
+    expect(JSON.parse(update.stdout)).toMatchObject({ latest: "0.0.2" });
+    expect(update.code).toBe(0);
     expect((await run("--version")).stdout).toBe("0.0.2");
   }, 120_000);
 

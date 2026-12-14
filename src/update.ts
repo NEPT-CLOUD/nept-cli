@@ -14,7 +14,7 @@
  * Running from source (`bun index.ts`) never updates itself: update with git.
  */
 import { spawn } from "node:child_process";
-import { chmod, mkdir, open, rename, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, open, readdir, rename, rm, stat } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { gunzipSync, unzipSync } from "fflate";
 import { CliError } from "./api.ts";
@@ -172,8 +172,8 @@ export async function installBinary(binary: Uint8Array, version: string, target 
       throw new CliError(`The downloaded nept ${version} did not run (it printed "${reported}"). Kept the current one.`, "update_failed");
     }
     if (windows) {
-      const old = `${target}.old`;
-      await rm(old, { force: true });
+      // Unique: an older .old may still be running (another nept, or the background updater).
+      const old = `${target}.old-${process.pid}-${Date.now()}`;
       await rename(target, old);
       try {
         await rename(temp, target);
@@ -256,10 +256,23 @@ async function writeState(state: UpdateState) {
   await Bun.write(stateFile(), JSON.stringify(state, null, 2) + "\n");
 }
 
-/** One updater at a time. Returns a release function, or null if another one holds the lock. */
-async function takeLock() {
+/** Windows leaves the replaced binary as nept.exe.old-*; delete the ones no longer running. */
+async function removeOldBinaries() {
+  const dir = dirname(process.execPath);
+  const prefix = `${basename(process.execPath)}.old`;
+  for (const name of await readdir(dir)) {
+    if (name.startsWith(prefix)) await rm(join(dir, name), { force: true }).catch(() => {});
+  }
+}
+
+/**
+ * One updater at a time (background or `nept update`). Waits up to `waitMs` for another one to finish.
+ * Returns a release function, or null if the lock is still held.
+ */
+export async function takeLock(waitMs = 0) {
   await mkdir(configDir(), { recursive: true, mode: 0o700 });
-  for (let attempt = 0; attempt < 2; attempt++) {
+  const deadline = Date.now() + waitMs;
+  for (;;) {
     try {
       const handle = await open(lockFile(), "wx");
       await handle.close();
@@ -267,11 +280,14 @@ async function takeLock() {
     } catch (error) {
       if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") throw error;
       const age = Date.now() - (await stat(lockFile()).then((s) => s.mtimeMs).catch(() => 0));
-      if (age < LOCK_STALE_MS) return null;
-      await rm(lockFile(), { force: true });
+      if (age >= LOCK_STALE_MS) {
+        await rm(lockFile(), { force: true });
+        continue;
+      }
+      if (Date.now() >= deadline) return null;
+      await Bun.sleep(250);
     }
   }
-  return null;
 }
 
 /**
@@ -281,7 +297,7 @@ async function takeLock() {
 export async function beforeCommand(argv: string[]): Promise<string | null> {
   if (!isReleaseBinary()) return null;
   try {
-    if (process.platform === "win32") rm(`${process.execPath}.old`, { force: true }).catch(() => {});
+    if (process.platform === "win32") removeOldBinaries().catch(() => {});
     const state = await readState();
     let notice: string | null = null;
     if (state.updatedTo && !state.announced && compareVersions(state.updatedTo, VERSION) === 0) {
