@@ -7,6 +7,8 @@ import { check } from "./commands/check.ts";
 import { deploy, link } from "./commands/deploy.ts";
 import { frameworks, inspect, list, logs, projects } from "./commands/inspect.ts";
 import { addSettingsOptions } from "./commands/shared.ts";
+import { update } from "./commands/update.ts";
+import { AUTO_UPDATE_COMMAND, beforeCommand, runBackgroundUpdate } from "./update.ts";
 
 export function buildProgram() {
   const program = new Command()
@@ -77,14 +79,22 @@ export function buildProgram() {
     .option("--all", "include frameworks that cannot be deployed yet")
     .description("list the frameworks Nept can build")
     .action(frameworks);
+  program
+    .command("update")
+    .option("--check", "only report whether a newer version exists")
+    .description("update nept to the newest release now (release builds also update themselves in the background; NEPT_NO_UPDATE=1 turns that off)")
+    .action(update);
 
   return program;
 }
 
 /** Runs the CLI. Errors become `Error: …` on stderr, or a JSON error line with --json. */
 export async function main(argv: string[]) {
-  const program = buildProgram();
+  if (argv[2] === AUTO_UPDATE_COMMAND) return runBackgroundUpdate();
   const json = argv.includes("--json");
+  const updated = await beforeCommand(argv);
+  if (updated && !json) process.stderr.write(color.dim(updated) + "\n");
+  const program = buildProgram();
   try {
     await program.parseAsync(argv);
   } catch (error) {

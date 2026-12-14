@@ -52,6 +52,8 @@ jobs:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
       - run: bun test
+        env:
+          NEPT_SELF_UPDATE_E2E: "1" # compile two versions and check the older one replaces itself
 
   # Every release target. Built on macOS so the macOS binaries get Bun's ad-hoc signature.
   build:
@@ -73,6 +75,7 @@ jobs:
             dist/release/*.tar.gz
             dist/release/*.zip
             dist/release/checksums.txt
+            dist/release/install.sh
           retention-days: 7
 
   # Each binary run on the machine it is built for.

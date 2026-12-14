@@ -53,6 +53,7 @@ for (const [target, platform] of TARGETS) {
   await $`bun build ./index.ts --compile --minify --target=${target} \
     --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
     --define ${`NEPT_VERSION=${JSON.stringify(version)}`} \
+    --define ${`NEPT_PLATFORM=${JSON.stringify(platform)}`} \
     --outfile ${join(dir, exe)}`
     .cwd(root)
     .quiet();
@@ -79,4 +80,6 @@ for (const archive of archives) {
   sums += `${hash}  ${archive}\n`;
 }
 await Bun.write(join(out, "checksums.txt"), sums);
+// The installer is published with every release, so .../releases/latest/download/install.sh always works.
+await Bun.write(join(out, "install.sh"), Bun.file(join(root, "scripts", "install.sh")));
 console.log(`done: ${archives.length} archives in dist/release (version ${version})`);

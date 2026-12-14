@@ -8,6 +8,16 @@ nept check          # will this project deploy? (nothing is uploaded)
 nept deploy         # check → upload → build → follow the logs → URL
 ```
 
+## Install
+
+```bash
+curl -fsSL https://github.com/NEPT-CLOUD/nept-cli/releases/latest/download/install.sh | sh
+```
+
+This installs the newest release into `~/.local/bin` after checking its checksum. nept then keeps
+itself up to date: when a new release is out, it updates itself in the background and tells you once.
+`nept update` updates right away; `NEPT_NO_UPDATE=1` turns automatic updates off.
+
 ## Install (from this repo)
 
 ```bash

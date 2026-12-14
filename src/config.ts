@@ -4,8 +4,8 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 declare const NEPT_VERSION: string | undefined;
-/** Set at release time with `bun build --define NEPT_VERSION='"1.2.3"'` (see scripts/build.sh). */
-export const VERSION = typeof NEPT_VERSION === "string" ? NEPT_VERSION : "0.1.0";
+/** Set at release time with `bun build --define NEPT_VERSION='"1.2.3"'` (see scripts/build.ts). */
+export const VERSION = typeof NEPT_VERSION === "string" ? NEPT_VERSION : "0.0.1";
 
 export const PRODUCTION_API_URL = "https://server.nept.cloud";
 /** The local engine (Tilt forwards it to localhost:8000). */

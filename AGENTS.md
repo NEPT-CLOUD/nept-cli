@@ -104,7 +104,8 @@ With `--json`, a failure prints `{"type":"error","error":{"code":"…","message"
 Common error codes: `unauthorized` (run `nept login` or set `NEPT_TOKEN`), `check_failed`,
 `deployment_failed`, `upload_failed`, `not_found`, `rate_limited`,
 `network_error`, `access_denied` / `expired_token` (login), `usage_error` (exit 2: unknown
-command or option, missing argument; run `nept <command> --help`).
+command or option, missing argument; run `nept <command> --help`), `update_failed` /
+`update_unsupported` (`nept update`).
 
 `deployment_failed` carries the build's own errors, so you rarely need the full log:
 
@@ -119,6 +120,28 @@ command or option, missing argument; run `nept <command> --help`).
 
 Fix what `errorLogs` says and deploy again. Errors from later attempts (older runtimes) are
 usually just those runtimes failing to run your tools, so they are left out.
+
+## Installing and updating
+
+```bash
+curl -fsSL https://github.com/NEPT-CLOUD/nept-cli/releases/latest/download/install.sh | sh
+```
+
+The installer picks the build for the machine, checks it against `checksums.txt` and puts it in
+`~/.local/bin` (`NEPT_INSTALL_DIR` to change, `NEPT_VERSION` to pin a version).
+
+Release binaries keep themselves up to date. At most every 10 minutes a command starts a background
+check (it never slows the command down). When a newer release exists, nept downloads it, verifies the
+checksum, runs the new binary's `--version`, and only then replaces itself; the next command runs the
+new version and says so once on stderr (not in `--json` mode).
+
+- `nept update` updates now; `nept update --check --json` only reports
+  (`{"current":"0.0.1","latest":"0.0.2","updated":false,"updateAvailable":true,...}`).
+- `NEPT_NO_UPDATE=1` turns automatic updates off (pin a version in CI with it and `NEPT_VERSION`).
+- `NEPT_UPDATE_URL` points updates and the installer at another releases page (mirrors, tests).
+- nept must be able to write its own file. Installed somewhere root-owned, `nept update` fails with
+  `update_failed` and says how to fix it. Running from source (`bun index.ts`) never self-updates.
+- The background run records its result in `update.json` in the config folder (`error` if it failed).
 
 ## Logging in from an agent
 
@@ -139,6 +162,18 @@ bun run typecheck         # tsc --noEmit
 bun run compile           # single binary for this machine: dist/nept
 bun scripts/build.ts      # binaries for every platform: dist/release (CI and releases use this)
 ```
+
+## Releasing
+
+Versions are semver tags starting at `v0.0.1`. To release, bump `version` in `package.json`, push the
+commit, wait for CI to pass, then `git tag vX.Y.Z && git push origin vX.Y.Z`. The Release workflow tests
+on six OS/CPU runners, builds every target with that version stamped in, runs each binary, and publishes
+the archives, `checksums.txt` and `install.sh`. Every installed nept picks the release up within about
+10 minutes of its next command. A tag with a `-` (`v1.0.0-rc.1`) is a prerelease: GitHub's "latest"
+skips it, so nobody auto-updates to it.
+
+`test/self-update.e2e.test.ts` compiles two versions and checks the older one replaces itself (both
+`nept update` and the background update). CI runs it on every OS with `NEPT_SELF_UPDATE_E2E=1`.
 
 ## Release notifications (Discord)
 
