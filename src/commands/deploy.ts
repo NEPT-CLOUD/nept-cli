@@ -145,7 +145,8 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
   // 4. Follow the build logs until it finishes.
   out.info(color.dim("Building…\n"));
   const timeoutMs = flags.timeout ? Number(flags.timeout) * 1000 : undefined;
-  const status = await followLogs(ctx, deployment.id, { timeoutMs });
+  const attempts: { version: string | null; errors: string[] }[] = [];
+  const status = await followLogs(ctx, deployment.id, { timeoutMs, attempts });
   const final = (await client.request<{ deployment: ApiDeployment }>("GET", `/deployments/${deployment.id}`)).deployment;
   const ok = status === "succeeded";
   out.event({ type: "result", ok, done: status !== null, deployment: final, project: created.project });
@@ -155,10 +156,35 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
     return;
   }
   if (!ok) {
-    throw new CliError(`Deployment ${deployment.id} ${status}. See the logs above (or \`nept logs ${deployment.id}\`).`, "deployment_failed", {
-      deploymentId: deployment.id,
-      status,
-    });
+    // The build's own error lines, so an agent can act without reading hundreds of log lines.
+    // First attempt that logged errors = the project's own runtime version (see followLogs).
+    const first = attempts.find((a) => a.errors.length > 0);
+    const errorLogs = first?.errors ?? [];
+    // Quote the start of the excerpt, minus lines that only say a step failed.
+    const generic = /^(Command failed with exit code \d+|Error: building at STEP .*|subprocess exited with status \d+)$/s;
+    const cause = errorLogs
+      .filter((line) => !generic.test(line.trim()))
+      .map((line) =>
+        line
+          .replace(/\s+at (?:async )?(?:[^\s()]+ )?\([^)]*\)/g, "") // stack frames: "at fn (file:…:1:2)"
+          .replace(/\s+at (?:async )?(?:file|node):\S+/g, "")
+          .replace(/\s+/g, " ")
+          .trim(),
+      )
+      .filter(Boolean)
+      .join(" ")
+      .slice(0, 500);
+    throw new CliError(
+      `Deployment ${deployment.id} ${status}.${cause ? ` Build error: ${cause}` : ""} Full build log: \`nept logs ${deployment.id}\`.`,
+      "deployment_failed",
+      {
+        deploymentId: deployment.id,
+        status,
+        runtimeVersion: first?.version ?? null,
+        buildAttempts: attempts.length,
+        errorLogs,
+      },
+    );
   }
   out.info(`\n${color.green("✔")} Ready: ${color.bold(color.cyan(final.url ?? deployment.url ?? ""))}`);
 }

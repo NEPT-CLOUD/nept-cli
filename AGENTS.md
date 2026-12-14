@@ -103,7 +103,22 @@ With `--json`, a failure prints `{"type":"error","error":{"code":"…","message"
 
 Common error codes: `unauthorized` (run `nept login` or set `NEPT_TOKEN`), `check_failed`,
 `deployment_failed`, `upload_failed`, `not_found`, `rate_limited`,
-`network_error`, `access_denied` / `expired_token` (login).
+`network_error`, `access_denied` / `expired_token` (login), `usage_error` (exit 2: unknown
+command or option, missing argument; run `nept <command> --help`).
+
+`deployment_failed` carries the build's own errors, so you rarely need the full log:
+
+```jsonc
+{"type":"error","error":{"code":"deployment_failed",
+  "message":"Deployment … failed. Build error: … src/main.jsx:2:63 … Full build log: `nept logs …`.",
+  "details":{"deploymentId":"…","status":"failed",
+             "runtimeVersion":"26",      // the runtime of the first build attempt
+             "buildAttempts":18,         // Nept retries other runtime versions after a failure
+             "errorLogs":["…"]}}}         // error lines of the FIRST attempt: fix these
+```
+
+Fix what `errorLogs` says and deploy again. Errors from later attempts (older runtimes) are
+usually just those runtimes failing to run your tools, so they are left out.
 
 ## Logging in from an agent
 

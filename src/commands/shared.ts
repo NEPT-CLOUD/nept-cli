@@ -148,10 +148,26 @@ type LogsResponse = { status: string; done: boolean; logs: { timestamp: string; 
  * Polls build logs until the deployment finishes. Returns the final status,
  * or null when `timeoutMs` passes first (the deployment keeps going).
  */
+const ERROR_EXCERPT_LINES = 12;
+
 export async function followLogs(
   ctx: Context,
   deploymentId: string,
-  { timeoutMs = 30 * 60_000, stream = "stderr" }: { timeoutMs?: number; stream?: "stderr" | "stdout" } = {},
+  {
+    timeoutMs = 30 * 60_000,
+    stream = "stderr",
+    attempts,
+  }: {
+    timeoutMs?: number;
+    stream?: "stderr" | "stdout";
+    /**
+     * Collects error-level log messages per build attempt. The engine retries a failed
+     * build on other runtime versions ("Using version N for build" starts each attempt);
+     * the first attempt's errors are the project's real ones, later ones are often just
+     * an old runtime failing to run the tools.
+     */
+    attempts?: { version: string | null; errors: string[] }[];
+  } = {},
 ) {
   const { client, out } = ctx;
   const seen = new Set<string>();
@@ -181,6 +197,18 @@ export async function followLogs(
       if (seen.has(key)) continue;
       seen.add(key);
       out.event({ type: "log", deploymentId, ...log });
+      if (attempts) {
+        const start = /^Using version (\S+) for build/.exec(log.message);
+        if (start || attempts.length === 0) attempts.push({ version: start?.[1] ?? null, errors: [] });
+        const current = attempts[attempts.length - 1]!;
+        // From the first error line on, keep the next lines whatever their level: the engine
+        // guesses levels from keywords, so a compiler's "Expected `}` … src/App.jsx:3:1"
+        // often arrives as "info" right after "error during build".
+        const capturing = current.errors.length > 0;
+        if ((log.level === "error" || capturing) && current.errors.length < ERROR_EXCERPT_LINES && !current.errors.includes(log.message)) {
+          current.errors.push(log.message);
+        }
+      }
       if (!out.json) {
         if (stream === "stdout") process.stdout.write(`${formatLogLine(log)}\n`);
         else process.stderr.write(`  ${formatLogLine(log)}\n`);

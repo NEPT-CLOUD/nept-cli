@@ -90,6 +90,19 @@ describe("nept CLI", () => {
     expect((await nept(["check", "/definitely/not/here", "--json"])).code).toBe(2);
   });
 
+  // An agent passing a wrong flag must still get JSON on stdout and exit 2, for commands and subcommands alike.
+  test("usage errors are JSON with code usage_error and exit 2 in --json mode", async () => {
+    for (const args of [["deploy", "--bogus", "--json"], ["inspect", "--json"], ["frobnicate", "--json"]]) {
+      const result = await nept(args);
+      expect(result.code).toBe(2);
+      expect(JSON.parse(result.stdout)).toMatchObject({ type: "error", error: { code: "usage_error" } });
+    }
+    const plain = await nept(["deploy", "--bogus"]);
+    expect(plain.code).toBe(2);
+    expect(plain.stdout).toBe("");
+    expect(plain.stderr).toContain("unknown option '--bogus'");
+  });
+
   test("login --token saves a private login; logout revokes it", async () => {
     const login = await nept(["login", "--token", TOKEN, "--json"]);
     expect(login.code).toBe(0);

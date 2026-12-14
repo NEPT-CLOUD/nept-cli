@@ -17,7 +17,9 @@ export function buildProgram() {
     .option("--token <token>", "use this token instead of the saved login (or set NEPT_TOKEN)")
     .option("--api-url <url>", `Nept API to talk to (or set NEPT_API_URL; default ${defaultApiUrl()}; NODE_ENV=development uses http://localhost:8000)`)
     .showHelpAfterError()
-    .configureOutput({ outputError: (text, write) => write(color.red(text)) });
+    .configureOutput({ outputError: (text, write) => write(color.red(text)) })
+    // Before any .command(): subcommands copy this, so their usage errors reach main() too.
+    .exitOverride();
 
   program
     .command("login")
@@ -82,16 +84,22 @@ export function buildProgram() {
 /** Runs the CLI. Errors become `Error: …` on stderr, or a JSON error line with --json. */
 export async function main(argv: string[]) {
   const program = buildProgram();
-  program.exitOverride();
+  const json = argv.includes("--json");
   try {
     await program.parseAsync(argv);
   } catch (error) {
     if (error instanceof CommanderError) {
-      // --help, --version and usage errors: commander already printed the message.
-      process.exitCode = error.exitCode === 0 ? 0 : 2;
+      // --help, --version and usage errors: commander already printed the message (and help) on stderr.
+      if (error.exitCode === 0) return;
+      if (json) {
+        const message = error.message.replace(/^error:\s*/i, "");
+        process.stdout.write(
+          JSON.stringify({ type: "error", error: { code: "usage_error", message: `${message}. Run \`nept --help\` (or \`nept <command> --help\`).` } }) + "\n",
+        );
+      }
+      process.exitCode = 2;
       return;
     }
-    const json = argv.includes("--json");
     const cliError =
       error instanceof CliError ? error : new CliError((error as Error)?.message || String(error), "internal_error");
     if (json) {
