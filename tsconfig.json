@@ -27,6 +27,6 @@
     "noUnusedParameters": false,
     "noPropertyAccessFromIndexSignature": false
   },
-  // Fixtures are sample user projects (some broken on purpose), not CLI code.
-  "exclude": ["node_modules", "test/fixtures"]
+  // Fixtures and the playground are sample user projects (some broken on purpose), not CLI code.
+  "exclude": ["node_modules", "test/fixtures", "playground"]
 }

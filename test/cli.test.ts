@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, stat } from "node:fs/promises";
-import { devNull, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolveApiUrl } from "../src/config.ts";
 import { cleanupTemps, FIXTURES, tempProject } from "./helpers.ts";
@@ -13,12 +13,17 @@ import { cleanupTemps, FIXTURES, tempProject } from "./helpers.ts";
 const INDEX = join(import.meta.dir, "..", "index.ts");
 let server: ReturnType<typeof Bun.serve>;
 let configDir: string;
+// An empty bunfig, so the project's bunfig preload never runs. Not os.devNull:
+// on Windows that is \\.\nul, which Bun cannot open as a config file.
+let emptyBunfig: string;
 const TOKEN = "nept_" + "a".repeat(64);
 const revoked = new Set<string>();
 
 beforeAll(async () => {
   const catalog = await Bun.file(join(FIXTURES, "catalog.json")).json();
   configDir = await mkdtemp(join(tmpdir(), "nept-config-"));
+  emptyBunfig = join(configDir, "empty-bunfig.toml");
+  await Bun.write(emptyBunfig, "");
   server = Bun.serve({
     port: 0,
     fetch(req) {
@@ -48,7 +53,7 @@ afterAll(async () => {
 });
 
 async function nept(args: string[], env: Record<string, string> = {}) {
-  const proc = Bun.spawn(["bun", "--no-env-file", `--config=${devNull}`, INDEX, ...args], {
+  const proc = Bun.spawn(["bun", "--no-env-file", `--config=${emptyBunfig}`, INDEX, ...args], {
     env: { ...process.env, NEPT_API_URL: `http://localhost:${server.port}`, NEPT_CONFIG_DIR: configDir, NO_COLOR: "1", NEPT_TOKEN: "", NEPT_API_KEY: "", ...env },
     stdout: "pipe",
     stderr: "pipe",
