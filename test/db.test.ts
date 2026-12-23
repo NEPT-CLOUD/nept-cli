@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadTestCatalog, tempProject, cleanupTemps } from "./helpers.ts";
@@ -29,6 +29,9 @@ const engine: Bun.Server<undefined> = Bun.serve({
   },
 });
 const config = await mkdtemp(join(tmpdir(), "nept-db-test-"));
+// A real empty file: /dev/null does not exist on Windows.
+const emptyBunfig = join(config, "bunfig.toml");
+await writeFile(emptyBunfig, "");
 beforeEach(() => {
   calls = [];
   features = { databases: true, inlineArchiveBytes: 5_000_000 };
@@ -40,7 +43,7 @@ afterAll(async () => {
 });
 
 async function nept(...args: string[]) {
-  const proc = Bun.spawn(["bun", "--no-env-file", "--config=/dev/null", join(import.meta.dir, "../index.ts"), ...args, "--json"], {
+  const proc = Bun.spawn(["bun", "--no-env-file", `--config=${emptyBunfig}`, join(import.meta.dir, "../index.ts"), ...args, "--json"], {
     env: { ...process.env, NEPT_API_URL: `http://localhost:${engine.port}`, NEPT_TOKEN: "nept_test", NEPT_CONFIG_DIR: config, NEPT_NO_UPDATE: "1" },
     stdout: "pipe",
     stderr: "pipe",
