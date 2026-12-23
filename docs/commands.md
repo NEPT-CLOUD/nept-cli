@@ -251,6 +251,7 @@ nept deploy -m "fix login redirect" --no-wait
 | `--project <name>` | Deploy to this existing project. |
 | `--force` | Upload even if the check found errors. Usually pointless: the cloud build would fail the same way. |
 | `-m, --message <text>` | A message stored with the deployment (shown as its "source" in `nept ls`). |
+| `--db` | Give the app a PostgreSQL database as `DATABASE_URL`. Created on the first deploy, reused afterwards. |
 | `--no-wait` | Return as soon as the build has started. |
 | `--timeout <seconds>` | Stop *following* the build after this long (default 1800). The build itself keeps running. |
 | settings options | See [below](#settings-options-check-and-deploy). |
@@ -263,7 +264,8 @@ nept deploy -m "fix login redirect" --no-wait
    cannot be derived it asks you to pass `--name`.
 3. **Zips the selected files** into a deterministic archive (fixed timestamps, so identical code gives
    an identical SHA-256) and prints its size and a short hash.
-4. **Uploads it** in three calls:
+4. **Uploads it.** An archive up to the server's `inlineArchiveBytes` (5 MB; sent with `/frameworks`) travels
+   inside the request of step 5. A bigger one, or an older server, takes three calls first:
    1. `POST /uploads` with the archive's exact `size` and `sha256` → returns a short-lived signed URL
    2. the CLI sends the zip to that URL (must be `https://`, except localhost; 15 minute limit)
    3. `POST /uploads/:id/complete`
@@ -274,10 +276,12 @@ nept deploy -m "fix login redirect" --no-wait
    `--message`. A new project is created automatically when none exists; its name is the derived name.
 6. **Links the folder** by writing `.nept/project.json` (and adding `.nept` to `.gitignore` if the
    folder has one), so the next `nept deploy` / `nept ls` here targets the same project.
-7. **Follows the build.** Unless `--no-wait`, it polls the logs every 2 s, de-duplicating lines, and
+7. **Stops here if the site is already online** (`deployment.instant` in the reply): a static site, or the
+   first deploy of a simple Node.js app, which runs in a warm container while the build continues.
+8. **Follows the build.** Otherwise, unless `--no-wait`, it polls the logs every 2 s, de-duplicating lines, and
    prints each one. It tolerates temporary `logs_unavailable` / 502 / 503 / network errors (up to 20
    in a row), because logs can lag behind a brand-new deployment.
-8. **Reports the result:**
+9. **Reports the result:**
    - `succeeded` → `✔ Ready: https://…`, exit 0
    - `failed` (or any other final status) → error `deployment_failed`, exit 1
    - timeout reached first → a yellow note with the `nept logs <id> --follow` command, exit 0 (the build is still running)
@@ -296,6 +300,20 @@ nept deploy -m "fix login redirect" --no-wait
 
 **Secrets:** `.env*` files are never uploaded. Pass secrets with `--env KEY=VALUE` or
 `--env-file path`.
+
+---
+
+### `nept db`
+
+PostgreSQL databases. `<name>` can also be the database's id.
+
+| Command | What it does |
+| --- | --- |
+| `nept db create <name> [--project <name>]` | `POST /databases`. With `--project`, `DATABASE_URL` is saved on that project for its next deploy. |
+| `nept db ls` | `GET /databases`. |
+| `nept db show <name>` | `GET /databases/:name`: connection URL, size, open connections. |
+| `nept db reset-password <name>` | `POST /databases/:name/reset-password`. The old password stops working at once. |
+| `nept db rm <name> --yes` | `DELETE /databases/:name`. Without `--yes` it stops with `confirmation_required` (exit 2). |
 
 ---
 

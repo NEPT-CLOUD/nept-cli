@@ -84,12 +84,43 @@ NDJSON: one object per line, in this order. The last line is `result` or `error`
 
 ```text
 {"type":"check", "ok":true, "settings":{...}, "upload":{...}, "issues":[...]}
-{"type":"upload", "id":"…", "bytes":1234, "sha256":"…", "direct":true}
-{"type":"deployment", "id":"…", "projectId":"…", "status":"…", "url":"https://…", "project":{...}}
+{"type":"upload", "id":"…", "bytes":1234, "sha256":"…", "direct":true}     (id is null and direct false for a small archive)
+{"type":"deployment", "id":"…", "projectId":"…", "status":"…", "url":"https://…", "project":{...}, "database":{...}}
 {"type":"log", "timestamp":"…", "level":"info", "message":"…"}      (many)
 {"type":"status", "status":"succeeded", "done":true}
 {"type":"result", "ok":true, "done":true, "deployment":{"id":"…","status":"succeeded","url":"…"}, "project":{...}}
 ```
+
+`log` and `status` lines are missing when the site is online at once: `result` then follows `deployment`
+directly, and `deployment.instant` is `"done"` (a static site, finished) or `"live"` (a Node.js app that runs
+in a warm container while Nept builds its permanent one; `nept logs <id> --follow` shows that build, and
+`nept inspect <id> --json` says `failed` if it fails).
+
+An app starts at once when it is the project's first deploy, runs on Node.js, has no build step, and needs
+only packages Nept has preinstalled (Express, Fastify, Koa, Hono, pg and similar). Any other app gets the
+normal build with the same command.
+
+## Databases
+
+```bash
+nept deploy --db --json                    # app + PostgreSQL; DATABASE_URL is set for the app
+nept db create shop --project web --json   # a database on its own, linked to a project
+nept db ls --json
+nept db show shop --json                   # {"database":{…},"connection":{"connectionString":…,"externalConnectionString":…},"stats":{…}}
+nept db reset-password shop --json
+nept db rm shop --yes --json               # deletes the data; without --yes: confirmation_required, exit 2
+```
+
+- Prefer `nept deploy --db` to creating a database first. It is safe to repeat: the project keeps its database.
+- `connectionString` works only from apps on Nept. `externalConnectionString` is `null` when the server does
+  not accept outside connections.
+- Both contain the password. Do not print them or write them into the project.
+- Nept does not run migrations: create tables when the app starts, or in the run command.
+- Ask the person before `nept db rm`. The data cannot be recovered.
+
+Error codes: `database_needs_server` (`--db` on a static or frontend project), `database_exists`,
+`database_limit`, `invalid_database_name`, `databases_unavailable`, `legacy_database` (on an old server; it
+cannot be changed).
 
 ## Errors and exit codes
 

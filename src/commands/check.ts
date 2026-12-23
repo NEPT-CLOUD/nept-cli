@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { CliError } from "../api.ts";
+import { loadCatalog } from "../catalog.ts";
 import { runCheck, type CheckReport, type Issue } from "../check.ts";
 import { color, formatBytes, type Output } from "../output.ts";
 import { defaultProjectName, readLink, readNeptJson, slugifyProjectName, type ProjectSettings } from "../project.ts";
@@ -49,8 +50,9 @@ export function summarize(issues: Issue[]) {
 }
 
 /** Loads flags, nept.json, the linked project (when logged in) and the env, then runs the static check. */
-export async function prepareCheck(ctx: Context, dirArg: string | undefined, flags: SettingsFlags & { project?: string }) {
+export async function prepareCheck(ctx: Context, dirArg: string | undefined, flags: SettingsFlags & { project?: string; db?: boolean }) {
   const dir = await projectDir(dirArg);
+  const catalogLoading = loadCatalog(ctx.client); // alongside the project lookup below; never rejects
   const [neptJson, link] = await Promise.all([readNeptJson(dir), readLink(dir)]);
   const flagSettings = settingsFromFlags(flags);
   const env = await envFromFlags(flags, dir);
@@ -73,9 +75,10 @@ export async function prepareCheck(ctx: Context, dirArg: string | undefined, fla
   }
 
   const remote: ProjectSettings | null = project ? settingsFromProject(project) : null;
-  const providedEnv = [...Object.keys(env), ...(project?.envKeys ?? [])];
-  const result = await runCheck({ dir, flags: flagSettings, neptJson, remote, providedEnv, client: ctx.client });
-  return { ...result, dir, neptJson, link, linkStale, name: project?.name ?? name, flagSettings, env, project };
+  const providedEnv = [...Object.keys(env), ...(project?.envKeys ?? []), ...(flags.db ? ["DATABASE_URL"] : [])];
+  const catalog = await catalogLoading;
+  const result = await runCheck({ dir, flags: flagSettings, neptJson, remote, providedEnv, client: ctx.client }, { catalog });
+  return { ...result, features: catalog?.features ?? {}, dir, neptJson, link, linkStale, name: project?.name ?? name, flagSettings, env, project };
 }
 
 type CheckFlags = SettingsFlags & {

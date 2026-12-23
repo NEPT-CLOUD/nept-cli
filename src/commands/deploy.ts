@@ -11,6 +11,7 @@ import {
   projectDir,
   type ApiDeployment,
   type ApiProject,
+  type Context,
   type SettingsFlags,
 } from "./shared.ts";
 
@@ -53,9 +54,21 @@ export async function sendArchive(client: Client, target: UploadTarget, zip: Uin
   }
 }
 
+async function uploadArchive({ client, out }: Context, archive: { zip: Uint8Array; size: number; sha256: string }) {
+  const { upload, target } = await client.request<{ upload: { id: string }; target: UploadTarget }>("POST", "/uploads", {
+    size: archive.size,
+    sha256: archive.sha256,
+  });
+  await sendArchive(client, target, archive.zip);
+  await client.request("POST", `/uploads/${upload.id}/complete`, {});
+  out.event({ type: "upload", id: upload.id, bytes: archive.size, sha256: archive.sha256, direct: target.direct });
+  return upload.id;
+}
+
 type DeployFlags = SettingsFlags & {
   project?: string;
   force?: boolean;
+  db?: boolean;
   wait: boolean;
   timeout?: string;
   message?: string;
@@ -97,23 +110,25 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
     });
   }
 
-  // 2. Zip and upload. The archive goes straight to storage with a short-lived signed URL.
+  if (flags.db && !prepared.features.databases) {
+    throw new CliError("This Nept server does not offer databases.", "databases_unavailable");
+  }
+
+  // 2. Zip and upload. A small archive travels inside the deploy request, which saves three round
+  //    trips. A bigger one goes straight to storage with a short-lived signed URL.
   const archive = await createArchive(dir, prepared.selection.files);
   out.info(`\n${color.dim("Uploading")} ${formatBytes(archive.size)} ${color.dim(`(sha256 ${archive.sha256.slice(0, 12)}…)`)}`);
-  const { upload, target } = await client.request<{ upload: { id: string }; target: UploadTarget }>("POST", "/uploads", {
-    size: archive.size,
-    sha256: archive.sha256,
-  });
-  await sendArchive(client, target, archive.zip);
-  await client.request("POST", `/uploads/${upload.id}/complete`, {});
-  out.event({ type: "upload", id: upload.id, bytes: archive.size, sha256: archive.sha256, direct: target.direct });
+  const inline = archive.size <= (prepared.features.inlineArchiveBytes ?? 0);
+  const source = inline ? { archive: Buffer.from(archive.zip).toString("base64") } : { uploadId: await uploadArchive(ctx, archive) };
+  if (inline) out.event({ type: "upload", id: null, bytes: archive.size, sha256: archive.sha256, direct: false });
 
   // 3. Start the deployment. Only explicit settings are sent; the engine keeps the
   //    project's own settings for everything else. The runtime version found in
   //    the project files is sent so the build does not have to guess.
   const explicit = { ...neptJson, ...Object.fromEntries(Object.entries(flagSettings).filter(([, v]) => v !== undefined)) };
   const body = {
-    uploadId: upload.id,
+    ...source,
+    database: flags.db || undefined,
     project: project?.id,
     name: project ? undefined : name,
     framework: explicit.framework ?? (project ? undefined : report.settings.framework ?? undefined),
@@ -127,13 +142,23 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
     message: flags.message,
   };
   const created = await client.request<{
-    deployment: { id: string; projectId: string; status: string; url: string | null };
+    deployment: { id: string; projectId: string; status: string; url: string | null; instant?: "done" | "live" | null };
     project: { id: string; name: string; framework: string };
+    database?: { id: string; name: string; type: string } | null;
   }>("POST", "/deployments", body, { timeoutMs: 120_000 });
   const deployment = created.deployment;
   await writeLink(dir, { projectId: created.project.id, name: created.project.name });
 
-  out.event({ type: "deployment", ...deployment, project: created.project });
+  out.event({ type: "deployment", ...deployment, project: created.project, database: created.database ?? undefined });
+  if (created.database) out.info(`${color.green("✔")} Database ${color.bold(created.database.name)} ${color.dim("→ DATABASE_URL")}`);
+  if (deployment.instant) {
+    out.event({ type: "result", ok: true, done: true, deployment, project: created.project, database: created.database ?? undefined });
+    out.info(`${color.green("✔")} Ready: ${color.bold(color.cyan(deployment.url ?? ""))}`);
+    if (deployment.instant === "live") {
+      out.info(color.dim(`It is live now while Nept builds its permanent container. Follow that with: nept logs ${deployment.id} --follow`));
+    }
+    return;
+  }
   out.info(`${color.green("✔")} Deployment ${color.bold(deployment.id)} started${deployment.url ? ` for ${color.cyan(deployment.url)}` : ""}`);
 
   if (!flags.wait) {

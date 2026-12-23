@@ -4,6 +4,7 @@ import { defaultApiUrl, VERSION } from "./config.ts";
 import { color } from "./output.ts";
 import { login, logout, whoami } from "./commands/auth.ts";
 import { check } from "./commands/check.ts";
+import { createDb, listDbs, removeDb, resetDbPassword, showDb } from "./commands/db.ts";
 import { deploy, link } from "./commands/deploy.ts";
 import { frameworks, inspect, list, logs, projects } from "./commands/inspect.ts";
 import { addSettingsOptions } from "./commands/shared.ts";
@@ -47,6 +48,7 @@ export function buildProgram() {
       .argument("[dir]", "project folder", ".")
       .description("check, upload and deploy a project folder")
       .option("--project <name>", "deploy to this existing project")
+      .option("--db", "give the app a PostgreSQL database (created on first use) as DATABASE_URL")
       .option("--force", "deploy even if the check finds errors")
       .option("-m, --message <text>", "deployment message")
       .option("--no-wait", "return once the build has started")
@@ -74,6 +76,21 @@ export function buildProgram() {
     .option("-f, --follow", "keep printing new lines until the build finishes")
     .description("show a deployment's build logs")
     .action(logs);
+  const db = program.command("db").description("create and manage PostgreSQL databases");
+  db.command("create")
+    .argument("<name>", "database name (lowercase letters, digits, dashes)")
+    .option("--project <name>", "set DATABASE_URL on this project")
+    .description("create a database and print its connection string")
+    .action(createDb);
+  db.command("ls").alias("list").description("list your databases").action(listDbs);
+  db.command("show").argument("<name>", "database name or id").description("show a database's connection string and size").action(showDb);
+  db.command("reset-password").argument("<name>", "database name or id").description("replace the password").action(resetDbPassword);
+  db.command("rm")
+    .argument("<name>", "database name or id")
+    .option("--yes", "confirm: the data cannot be recovered")
+    .description("delete a database and all its data")
+    .action(removeDb);
+
   program
     .command("frameworks")
     .option("--all", "include frameworks that cannot be deployed yet")

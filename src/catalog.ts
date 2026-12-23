@@ -17,7 +17,10 @@ export type Framework = {
   versions: string[];
 };
 
-export type Catalog = { frameworks: Framework[]; source: "api" | "cache" };
+/** What the engine can do beyond the basics. Older engines send nothing. */
+export type Features = { databases?: boolean; inlineArchiveBytes?: number };
+
+export type Catalog = { frameworks: Framework[]; features?: Features; source: "api" | "cache" };
 
 const cacheFile = (apiUrl: string) =>
   join(configDir(), "cache", `frameworks-${new Bun.CryptoHasher("sha1").update(apiUrl).digest("hex").slice(0, 12)}.json`);
@@ -25,12 +28,12 @@ const cacheFile = (apiUrl: string) =>
 /** Fetches the framework catalog, falling back to the last cached copy when offline. */
 export async function loadCatalog(client: Client): Promise<Catalog | null> {
   try {
-    const data = await client.request<{ frameworks: Framework[] }>("GET", "/frameworks", undefined, {
+    const data = await client.request<{ frameworks: Framework[]; features?: Features }>("GET", "/frameworks", undefined, {
       auth: false,
       timeoutMs: 8_000,
     });
     await writePrivateFile(cacheFile(client.apiUrl), JSON.stringify(data)).catch(() => undefined);
-    return { frameworks: data.frameworks, source: "api" };
+    return { frameworks: data.frameworks, features: data.features, source: "api" };
   } catch {
     try {
       const cached = await Bun.file(cacheFile(client.apiUrl)).json();

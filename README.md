@@ -59,6 +59,11 @@ you pass with `--env-file`.
 | `nept whoami` | The account you are logged in as. |
 | `nept check [dir]` | Checks a project without uploading it. `--strict` fails on warnings. |
 | `nept deploy [dir]` | Runs the check, uploads the folder, starts the build and follows the logs. `--force` deploys despite errors. `--no-wait` returns once the build starts. |
+| `nept deploy --db` | The same, and gives the app a PostgreSQL database as `DATABASE_URL`. The first deploy creates it; later ones reuse it. |
+| `nept db create <name>` | Creates a PostgreSQL database and prints its URL. `--project <name>` sets `DATABASE_URL` on that project. |
+| `nept db ls`, `nept db show <name>` | Your databases; one database's URL and size. |
+| `nept db reset-password <name>` | Replaces the password. Deploy the linked project again so the app gets it. |
+| `nept db rm <name> --yes` | Deletes the database and all its data. |
 | `nept link [dir]` | Links a folder to an existing project (`.nept/project.json`). `nept deploy` does this for you. |
 | `nept projects` | Your projects. |
 | `nept ls [project]` | Deployments of a project (the linked one by default). |
@@ -121,8 +126,9 @@ the build does not have to guess.
   days without use and can be revoked from **Dashboard → CLI tokens** or with `nept logout`.
 - The token is saved in `auth.json` with `0600` permissions, separately per API URL.
 - Plain `http://` API URLs are refused, except for `localhost`.
-- Uploads go straight to storage through a short-lived signed URL bound to the archive's exact
-  size. The server re-hashes the upload and the build verifies the SHA-256 again before unzipping.
+- A small archive travels inside the deploy request. A bigger one goes straight to storage through a
+  short-lived signed URL bound to its exact size; the server re-hashes it and the build verifies the
+  SHA-256 again before unzipping.
 
 ## For AI agents and scripts
 
