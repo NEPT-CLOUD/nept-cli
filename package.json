@@ -3,7 +3,7 @@
   "module": "index.ts",
   "type": "module",
   "private": true,
-  "version": "0.0.1",
+  "version": "0.0.2",
   "description": "Deploy web apps to Nept from your terminal",
   "bin": {
     "nept": "./index.ts"
