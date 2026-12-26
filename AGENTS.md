@@ -108,7 +108,12 @@ nept db create shop --project web --json   # a database on its own, linked to a 
 nept db ls --json
 nept db show shop --json                   # {"database":{…},"connection":{"connectionString":…,"externalConnectionString":…},"stats":{…}}
 nept db reset-password shop --json
-nept db rm shop --yes --json               # deletes the data; without --yes: confirmation_required, exit 2
+nept db backup shop --label "before v2" --json   # waits; {"ok":true,"backup":{"id":…,"status":"ready","sizeBytes":…}}
+nept db backups shop --json                # {"backups":[…],"limit":10}
+nept db restore shop <backup id> --yes --json    # replaces all data; waits until done
+nept db download shop <backup id> -o shop.dump --json   # never overwrites a file
+nept db rm-backup shop <backup id> --yes --json
+nept db rm shop --yes --json               # deletes data and backups; without --yes: confirmation_required, exit 2
 ```
 
 - Prefer `nept deploy --db` to creating a database first. It is safe to repeat: the project keeps its database.
@@ -116,11 +121,14 @@ nept db rm shop --yes --json               # deletes the data; without --yes: co
   not accept outside connections.
 - Both contain the password. Do not print them or write them into the project.
 - Nept does not run migrations: create tables when the app starts, or in the run command.
-- Ask the person before `nept db rm`. The data cannot be recovered.
+- Ask the person before `nept db rm`, `restore` and `rm-backup`. The data cannot be recovered. Offer a backup
+  before a restore or a risky migration.
+- A failed restore leaves the data as it was. The connection string stays the same after a restore.
 
 Error codes: `database_needs_server` (`--db` on a static or frontend project), `database_exists`,
 `database_limit`, `invalid_database_name`, `databases_unavailable`, `legacy_database` (on an old server; it
-cannot be changed).
+cannot be changed), `backup_limit`, `database_busy` (a backup or restore is running: wait), `backup_failed`,
+`restore_failed`, `backup_not_ready`, `file_exists` (`download`).
 
 ## Errors and exit codes
 

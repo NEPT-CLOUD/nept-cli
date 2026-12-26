@@ -4,7 +4,7 @@ import { defaultApiUrl, VERSION } from "./config.ts";
 import { color } from "./output.ts";
 import { login, logout, whoami } from "./commands/auth.ts";
 import { check } from "./commands/check.ts";
-import { createDb, listDbs, removeDb, resetDbPassword, showDb } from "./commands/db.ts";
+import { backupDb, createDb, downloadDbBackup, listDbBackups, listDbs, removeDb, removeDbBackup, resetDbPassword, restoreDb, showDb } from "./commands/db.ts";
 import { deploy, link } from "./commands/deploy.ts";
 import { frameworks, inspect, list, logs, projects } from "./commands/inspect.ts";
 import { addSettingsOptions } from "./commands/shared.ts";
@@ -85,10 +85,34 @@ export function buildProgram() {
   db.command("ls").alias("list").description("list your databases").action(listDbs);
   db.command("show").argument("<name>", "database name or id").description("show a database's connection string and size").action(showDb);
   db.command("reset-password").argument("<name>", "database name or id").description("replace the password").action(resetDbPassword);
+  db.command("backup")
+    .argument("<name>", "database name or id")
+    .option("--label <text>", "a name for the backup")
+    .description("make a backup and wait until it is ready")
+    .action(backupDb);
+  db.command("backups").argument("<name>", "database name or id").description("list a database's backups").action(listDbBackups);
+  db.command("restore")
+    .argument("<name>", "database name or id")
+    .argument("<backup>", "backup id (see `nept db backups`)")
+    .option("--yes", "confirm: everything now in the database is replaced")
+    .description("replace a database's contents with a backup")
+    .action(restoreDb);
+  db.command("download")
+    .argument("<name>", "database name or id")
+    .argument("<backup>", "backup id (see `nept db backups`)")
+    .option("-o, --output <file>", "where to save it (default: <name>-<backup id>.dump)")
+    .description("save a backup to a file (PostgreSQL custom format, for pg_restore)")
+    .action(downloadDbBackup);
+  db.command("rm-backup")
+    .argument("<name>", "database name or id")
+    .argument("<backup>", "backup id (see `nept db backups`)")
+    .option("--yes", "confirm: the backup cannot be recovered")
+    .description("delete a backup")
+    .action(removeDbBackup);
   db.command("rm")
     .argument("<name>", "database name or id")
     .option("--yes", "confirm: the data cannot be recovered")
-    .description("delete a database and all its data")
+    .description("delete a database, all its data and its backups")
     .action(removeDb);
 
   program
