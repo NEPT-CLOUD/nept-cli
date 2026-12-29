@@ -14,6 +14,7 @@ import {
   type Context,
   type SettingsFlags,
 } from "./shared.ts";
+import { FEEDBACK_HINT } from "./feedback.ts";
 
 export type UploadTarget = { url: string; method: string; headers?: Record<string, string>; direct: boolean; requiresAuth?: boolean };
 
@@ -152,7 +153,7 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
   out.event({ type: "deployment", ...deployment, project: created.project, database: created.database ?? undefined });
   if (created.database) out.info(`${color.green("✔")} Database ${color.bold(created.database.name)} ${color.dim("→ DATABASE_URL")}`);
   if (deployment.instant) {
-    out.event({ type: "result", ok: true, done: true, deployment, project: created.project, database: created.database ?? undefined });
+    out.event({ type: "result", ok: true, done: true, deployment, project: created.project, database: created.database ?? undefined, feedback: FEEDBACK_HINT });
     out.info(`${color.green("✔")} Ready: ${color.bold(color.cyan(deployment.url ?? ""))}`);
     if (deployment.instant === "live") {
       out.info(color.dim(`It is live now while Nept builds its permanent container. Follow that with: nept logs ${deployment.id} --follow`));
@@ -174,7 +175,7 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
   const status = await followLogs(ctx, deployment.id, { timeoutMs, attempts });
   const final = (await client.request<{ deployment: ApiDeployment }>("GET", `/deployments/${deployment.id}`)).deployment;
   const ok = status === "succeeded";
-  out.event({ type: "result", ok, done: status !== null, deployment: final, project: created.project });
+  out.event({ type: "result", ok, done: status !== null, deployment: final, project: created.project, feedback: status === null ? undefined : FEEDBACK_HINT });
 
   if (status === null) {
     out.info(color.yellow(`\nStill building after the timeout. Follow it with: nept logs ${deployment.id} --follow`));
@@ -205,6 +206,7 @@ export async function deploy(dirArg: string | undefined, flags: DeployFlags, cmd
       {
         deploymentId: deployment.id,
         status,
+        feedback: FEEDBACK_HINT,
         runtimeVersion: first?.version ?? null,
         buildAttempts: attempts.length,
         errorLogs,

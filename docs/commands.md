@@ -411,6 +411,23 @@ cached copy offline; with neither you get `network_error`).
 `--all` also shows frameworks that cannot be deployed from source yet. `--json`:
 `{ "frameworks": [...], "source": "api" | "cache" }`.
 
+### `nept feedback <message...>`
+
+Tells the Nept team what would have helped more. It is meant for AI agents, and people can use it too.
+Needs a login (`POST /feedback`).
+
+| Option | Meaning |
+| --- | --- |
+| `--category <name>` | `docs`, `cli`, `errors`, `missing-feature` or `other` (default) |
+| `--rating <1-5>` | How easy Nept was to use, 5 is best |
+| `--agent <name>` | Which agent or model is writing |
+| `--deployment <id>` | Deployment it is about |
+| `--error-code <code>` | Error code it is about, for example `deployment_failed` |
+
+The message is at most 4000 characters (20 messages an hour per account). Keys and tokens are masked, but never
+put secrets or user data in it. `--json`: `{"ok":true,"feedback":{"id":"…"}}`. A server that cannot take
+feedback yet gives `feedback_unavailable` (exit 1).
+
 ---
 
 ## Settings options (`check` and `deploy`)

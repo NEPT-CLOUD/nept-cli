@@ -18,6 +18,7 @@ let configDir: string;
 let emptyBunfig: string;
 const TOKEN = "nept_" + "a".repeat(64);
 const revoked = new Set<string>();
+const received: any[] = [];
 
 beforeAll(async () => {
   const catalog = await Bun.file(join(FIXTURES, "catalog.json")).json();
@@ -39,6 +40,12 @@ beforeAll(async () => {
       if (url.pathname === "/api/v1/tokens/current" && req.method === "DELETE") {
         revoked.add(TOKEN);
         return Response.json({ ok: true });
+      }
+      if (url.pathname === "/api/v1/feedback" && req.method === "POST") {
+        return req.json().then((body) => {
+          received.push(body);
+          return Response.json({ feedback: { id: "f1" } }, { status: 201 });
+        });
       }
       if (url.pathname.startsWith("/api/v1/projects/")) return error(404, "not_found", "Project not found.");
       return error(404, "not_found", "No such route.");
@@ -106,6 +113,21 @@ describe("nept CLI", () => {
     expect(plain.code).toBe(2);
     expect(plain.stdout).toBe("");
     expect(plain.stderr).toContain("unknown option '--bogus'");
+  });
+
+  test("feedback sends the message without secrets", async () => {
+    const env = { NEPT_TOKEN: TOKEN };
+    const sent = await nept(["feedback", "the", "docs skip ports; ran API_KEY=abc123", "--category", "docs", "--rating", "3", "--agent", "tester", "--json"], env);
+    expect(sent.code).toBe(0);
+    expect(JSON.parse(sent.stdout)).toEqual({ ok: true, feedback: { id: "f1" } });
+    expect(received.at(-1)).toEqual({ message: "the docs skip ports; ran API_KEY=[redacted]", category: "docs", rating: 3, agent: "tester" });
+
+    for (const args of [["--rating", "9"], ["--category", "nope"]]) {
+      const bad = await nept(["feedback", "x", ...args, "--json"], env);
+      expect(bad.code).toBe(2);
+      expect(JSON.parse(bad.stdout).error.code).toBe("invalid_argument");
+    }
+    expect(JSON.parse((await nept(["feedback", "x", "--json"])).stdout).error.code).toBe("unauthorized");
   });
 
   test("login --token saves a private login; logout revokes it", async () => {

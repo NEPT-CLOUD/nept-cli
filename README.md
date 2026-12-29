@@ -70,6 +70,7 @@ you pass with `--env-file`.
 | `nept inspect <id>` | One deployment. |
 | `nept logs <id>` | Build logs; `-f` follows until the build ends. |
 | `nept frameworks` | Frameworks Nept can build, with their default commands, ports and versions. |
+| `nept feedback "<message>"` | Tells the Nept team what would have helped more (made for AI agents). `--category`, `--rating 1-5`, `--agent`, `--deployment`, `--error-code`. |
 
 Global options: `--json`, `--token <token>`, `--api-url <url>`.
 

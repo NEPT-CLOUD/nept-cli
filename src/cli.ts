@@ -5,6 +5,7 @@ import { color } from "./output.ts";
 import { login, logout, whoami } from "./commands/auth.ts";
 import { check } from "./commands/check.ts";
 import { createDb, listDbs, removeDb, resetDbPassword, showDb } from "./commands/db.ts";
+import { feedback } from "./commands/feedback.ts";
 import { deploy, link } from "./commands/deploy.ts";
 import { frameworks, inspect, list, logs, projects } from "./commands/inspect.ts";
 import { addSettingsOptions } from "./commands/shared.ts";
@@ -23,6 +24,8 @@ export function buildProgram() {
     .configureOutput({ outputError: (text, write) => write(color.red(text)) })
     // Before any .command(): subcommands copy this, so their usage errors reach main() too.
     .exitOverride();
+
+  program.addHelpText("after", `\nAI agents: when you are done or stuck, say what would have helped with \`nept feedback "<message>"\`.`);
 
   program
     .command("login")
@@ -96,6 +99,16 @@ export function buildProgram() {
     .option("--all", "include frameworks that cannot be deployed yet")
     .description("list the frameworks Nept can build")
     .action(frameworks);
+  program
+    .command("feedback")
+    .argument("<message...>", "what was missing, unclear or wrong")
+    .option("--category <name>", "docs, cli, errors, missing-feature or other (default)")
+    .option("--rating <1-5>", "how easy Nept was to use, 5 is best")
+    .option("--agent <name>", "which AI agent or model is writing")
+    .option("--deployment <id>", "deployment this is about")
+    .option("--error-code <code>", "error code this is about, e.g. deployment_failed")
+    .description("tell the Nept team what would have helped more (AI agents: please do; never include secrets)")
+    .action(feedback);
   program
     .command("update")
     .option("--check", "only report whether a newer version exists")

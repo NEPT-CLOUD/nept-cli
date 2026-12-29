@@ -122,6 +122,24 @@ Error codes: `database_needs_server` (`--db` on a static or frontend project), `
 `database_limit`, `invalid_database_name`, `databases_unavailable`, `legacy_database` (on an old server; it
 cannot be changed).
 
+## Tell us what would have helped
+
+When you finish a task with nept, or give up on one, send one short note about what was missing,
+unclear or wrong. It goes to the Nept team, who use it to fix the docs, the CLI and error messages.
+
+```bash
+nept feedback "The check did not warn that my app needs DATABASE_URL" \
+  --category errors --rating 3 --agent claude-haiku --deployment <id> --json
+```
+
+- `--category`: `docs`, `cli`, `errors`, `missing-feature` or `other` (default).
+- `--rating`: 1 to 5, how easy Nept was to use. `--error-code` names the error it is about.
+- At most 4000 characters, 20 an hour per account. Needs a login.
+- Never include secrets, environment variable values or your user's data. Obvious keys and tokens are masked, but do not rely on it.
+- `--json` answers `{"ok":true,"feedback":{"id":"…"}}`. `feedback_unavailable` means the server cannot take it yet: carry on.
+
+The last `result` line of `nept deploy --json`, and `details` of `deployment_failed`, carry a `feedback` field as a reminder.
+
 ## Errors and exit codes
 
 With `--json`, a failure prints `{"type":"error","error":{"code":"…","message":"…","details":{…}}}`.
