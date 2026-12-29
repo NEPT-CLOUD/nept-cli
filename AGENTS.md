@@ -145,12 +145,13 @@ command or option, missing argument; run `nept <command> --help`), `update_faile
   "message":"Deployment … failed. Build error: … src/main.jsx:2:63 … Full build log: `nept logs …`.",
   "details":{"deploymentId":"…","status":"failed",
              "runtimeVersion":"26",      // the runtime of the first build attempt
-             "buildAttempts":18,         // Nept retries other runtime versions after a failure
+             "buildAttempts":1,          // more than 1: the runtime version was wrong, others were tried
              "errorLogs":["…"]}}}         // error lines of the FIRST attempt: fix these
 ```
 
-Fix what `errorLogs` says and deploy again. Errors from later attempts (older runtimes) are
-usually just those runtimes failing to run your tools, so they are left out.
+Fix what `errorLogs` says and deploy again. A code error is reported after one build.
+Nept tries other runtime versions only when the build output says the version is wrong; errors from
+those later attempts are left out.
 
 ## Installing and updating
 

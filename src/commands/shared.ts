@@ -161,8 +161,8 @@ export async function followLogs(
     timeoutMs?: number;
     stream?: "stderr" | "stdout";
     /**
-     * Collects error-level log messages per build attempt. The engine retries a failed
-     * build on other runtime versions ("Using version N for build" starts each attempt);
+     * Collects error-level log messages per build attempt. When the output says the runtime
+     * version is wrong, the engine tries other versions ("Using version N for build" starts each attempt);
      * the first attempt's errors are the project's real ones, later ones are often just
      * an old runtime failing to run the tools.
      */
@@ -199,13 +199,14 @@ export async function followLogs(
       out.event({ type: "log", deploymentId, ...log });
       if (attempts) {
         const start = /^Using version (\S+) for build/.exec(log.message);
-        if (start || attempts.length === 0) attempts.push({ version: start?.[1] ?? null, errors: [] });
-        const current = attempts[attempts.length - 1]!;
+        // Lines before the first build ("Build initialization…") are not an attempt, unless they fail.
+        if (start || (attempts.length === 0 && log.level === "error")) attempts.push({ version: start?.[1] ?? null, errors: [] });
+        const current = attempts[attempts.length - 1];
         // From the first error line on, keep the next lines whatever their level: the engine
         // guesses levels from keywords, so a compiler's "Expected `}` … src/App.jsx:3:1"
         // often arrives as "info" right after "error during build".
-        const capturing = current.errors.length > 0;
-        if ((log.level === "error" || capturing) && current.errors.length < ERROR_EXCERPT_LINES && !current.errors.includes(log.message)) {
+        const capturing = !!current?.errors.length;
+        if (current && (log.level === "error" || capturing) && current.errors.length < ERROR_EXCERPT_LINES && !current.errors.includes(log.message)) {
           current.errors.push(log.message);
         }
       }
